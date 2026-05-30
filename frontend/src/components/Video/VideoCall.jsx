@@ -9,7 +9,8 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
   const [videoEnabled, setVideoEnabled] = useState(true);
   const [audioEnabled, setAudioEnabled] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
-  const localVideoRef = useRef();
+  const localVideoRef = useRef(null);
+  const remoteVideoRefs = useRef({});
   const peerConnections = useRef({});
   const callInitiated = useRef(false);
   const pendingOffers = useRef(new Set());
@@ -26,7 +27,6 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       if (mounted.current) setLocalStream(stream);
       if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-      // Store original video track for later restoration
       originalVideoTrack.current = stream.getVideoTracks()[0];
       return stream;
     } catch (err) {
@@ -36,71 +36,39 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
   };
 
   const startScreenShare = async () => {
-    if (!localStream) {
-      await startLocalStream(); // ensure camera stream exists first
-    }
+    if (!localStream) await startLocalStream();
     try {
       const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
       const screenTrack = screenStream.getVideoTracks()[0];
-      
-      // Replace video track in all peer connections
       const oldVideoTrack = localStream.getVideoTracks()[0];
       localStream.removeTrack(oldVideoTrack);
       localStream.addTrack(screenTrack);
-      
-      // Update local video element
       if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
-      
-      // Renegotiate all peer connections
       for (const [peerId, pc] of Object.entries(peerConnections.current)) {
         const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
-        if (sender) {
-          await sender.replaceTrack(screenTrack);
-        }
-        // Recreate offer/answer for this peer
+        if (sender) await sender.replaceTrack(screenTrack);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socket.emit('call-user', {
-          toUserId: peerId,
-          offer: offer,
-          roomId
-        });
+        socket.emit('call-user', { toUserId: peerId, offer, roomId });
       }
-      
       setScreenSharing(true);
-      
-      // When screen sharing stops (user clicks stop in browser UI)
-      screenTrack.onended = () => {
-        stopScreenShare();
-      };
-    } catch (err) {
-      console.error('Screen share error:', err);
-    }
+      screenTrack.onended = () => stopScreenShare();
+    } catch (err) { console.error('Screen share error:', err); }
   };
 
   const stopScreenShare = async () => {
     if (!screenSharing) return;
-    // Restore original camera video track
     if (originalVideoTrack.current) {
       const oldScreenTrack = localStream.getVideoTracks()[0];
       localStream.removeTrack(oldScreenTrack);
       localStream.addTrack(originalVideoTrack.current);
-      
       if (localVideoRef.current) localVideoRef.current.srcObject = localStream;
-      
-      // Renegotiate all peer connections
       for (const [peerId, pc] of Object.entries(peerConnections.current)) {
         const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
-        if (sender) {
-          await sender.replaceTrack(originalVideoTrack.current);
-        }
+        if (sender) await sender.replaceTrack(originalVideoTrack.current);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        socket.emit('call-user', {
-          toUserId: peerId,
-          offer: offer,
-          roomId
-        });
+        socket.emit('call-user', { toUserId: peerId, offer, roomId });
       }
     }
     setScreenSharing(false);
@@ -115,27 +83,22 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
 
   const createPeerConnection = (peerId, targetSocketId, isInitiator, stream) => {
     if (peerConnections.current[peerId]) return peerConnections.current[peerId];
-
     const pc = new RTCPeerConnection(configuration);
     peerConnections.current[peerId] = pc;
-
     if (stream) {
       stream.getTracks().forEach(track => pc.addTrack(track, stream));
     }
-
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         socket.emit('ice-candidate', { toUserId: peerId, candidate: event.candidate, roomId });
       }
     };
-
     pc.ontrack = (event) => {
       console.log(`Received remote stream from ${peerId}`);
       if (mounted.current) {
         setRemoteStreams(prev => ({ ...prev, [peerId]: event.streams[0] }));
       }
     };
-
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         if (mounted.current) {
@@ -148,7 +111,6 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
         delete peerConnections.current[peerId];
       }
     };
-
     return pc;
   };
 
@@ -157,7 +119,6 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
     callInitiated.current = true;
     const stream = await startLocalStream();
     if (!stream) return;
-
     const otherParticipants = participants.filter(p => p.userId !== userId);
     for (const p of otherParticipants) {
       if (pendingOffers.current.has(p.userId)) continue;
@@ -198,6 +159,25 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
     }
   };
 
+  const toggleVideoFullscreen = (videoElement) => {
+    if (!videoElement) return;
+    if (!document.fullscreenElement) {
+      videoElement.requestFullscreen().catch(err => console.error(err));
+    } else {
+      document.exitFullscreen();
+    }
+  };
+
+  // Effect to attach remote streams to video elements
+  useEffect(() => {
+    Object.entries(remoteStreams).forEach(([peerId, stream]) => {
+      const videoEl = remoteVideoRefs.current[peerId];
+      if (videoEl && videoEl.srcObject !== stream) {
+        videoEl.srcObject = stream;
+      }
+    });
+  }, [remoteStreams]);
+
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -205,7 +185,6 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
 
   useEffect(() => {
     if (!socket || !isConnected) return;
-
     const handleIncomingCall = async ({ fromUserId, offer }) => {
       if (peerConnections.current[fromUserId]) return;
       const caller = participants.find(p => p.userId === fromUserId);
@@ -219,7 +198,6 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
       socket.emit('answer-call', { toUserId: caller.userId, answer, roomId });
       if (mounted.current) setCallActive(true);
     };
-
     const handleCallAnswered = async ({ fromUserId, answer }) => {
       const pc = peerConnections.current[fromUserId];
       if (!pc) return;
@@ -228,16 +206,12 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
         pendingOffers.current.delete(fromUserId);
       }
     };
-
     const handleIceCandidate = async ({ fromUserId, candidate }) => {
       const pc = peerConnections.current[fromUserId];
       if (pc && candidate) {
-        try {
-          await pc.addIceCandidate(new RTCIceCandidate(candidate));
-        } catch (err) { /* ignore */ }
+        try { await pc.addIceCandidate(new RTCIceCandidate(candidate)); } catch (err) { }
       }
     };
-
     const handleCallEnded = ({ userId: endedByUserId }) => {
       if (endedByUserId !== userId) {
         const pc = peerConnections.current[endedByUserId];
@@ -254,12 +228,10 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
         endCall();
       }
     };
-
     socket.on('incoming-call', handleIncomingCall);
     socket.on('call-answered', handleCallAnswered);
     socket.on('ice-candidate', handleIceCandidate);
     socket.on('call-ended', handleCallEnded);
-
     return () => {
       socket.off('incoming-call', handleIncomingCall);
       socket.off('call-answered', handleCallAnswered);
@@ -268,42 +240,85 @@ const VideoCall = ({ roomId, userId, username, participants }) => {
     };
   }, [socket, isConnected, participants, roomId, userId]);
 
-  const remoteVideoElements = Object.entries(remoteStreams).map(([peerId, stream]) => (
-    <div key={peerId} className="relative bg-black rounded-lg overflow-hidden w-64 h-48">
-      <video autoPlay playsInline ref={ref => { if (ref && ref.srcObject !== stream) ref.srcObject = stream; }} className="w-full h-full object-cover" />
-      <div className="absolute bottom-2 left-2 bg-black bg-opacity-50 text-white text-xs px-2 py-1 rounded">Participant</div>
-    </div>
-  ));
-
   return (
-    <div className="bg-gray-900 rounded-lg p-4 mb-4">
-      <div className="flex flex-wrap gap-4 justify-center">
-        <div className="relative bg-black rounded-lg overflow-hidden w-64 h-48">
-          <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-full object-cover" />
-          <div className="absolute bottom-2 left-2 bg-black bg-opacity-50 text-white text-xs px-2 py-1 rounded">You</div>
+    <div className="w-full h-full bg-gray-900 flex flex-col p-3 gap-3">
+
+      {/* VIDEO GRID */}
+      <div className="flex flex-wrap gap-4 justify-center items-center flex-1 overflow-auto">
+
+        {/* LOCAL VIDEO */}
+        <div className="relative group rounded-2xl overflow-hidden shadow-xl border border-gray-700 hover:border-cyan-500/40 transition-all duration-300 w-72 h-52 bg-gray-800 p-2">
+          <video
+            ref={localVideoRef}
+            autoPlay
+            muted
+            playsInline
+            className="w-full h-full object-cover rounded-xl bg-black border border-gray-800"
+          />
+          <div className="absolute bottom-4 left-4 bg-black/60 backdrop-blur px-3 py-1 rounded-lg text-xs text-white font-medium">
+            You
+          </div>
+          <button
+            onClick={() => toggleVideoFullscreen(localVideoRef.current)}
+            className="absolute bottom-4 right-4 bg-black/60 hover:bg-black/80 text-white rounded-lg px-2 py-1 text-sm opacity-0 group-hover:opacity-100 transition-all duration-200"
+            title="Fullscreen"
+          >
+            ⛶
+          </button>
         </div>
-        {remoteVideoElements}
+
+        {/* REMOTE VIDEOS */}
+        {Object.entries(remoteStreams).map(([peerId, stream]) => {
+          // Find participant by userId (peerId)
+          const participant = participants.find(p => p.userId === peerId);
+          const displayName = participant?.username || 'Participant';
+          return (
+            <div
+              key={peerId}
+              className="relative group rounded-2xl overflow-hidden shadow-xl border border-gray-700 hover:border-cyan-500/40 transition-all duration-300 w-72 h-52 bg-gray-800 p-2"
+            >
+              <video
+                ref={(el) => {
+                  if (el) remoteVideoRefs.current[peerId] = el;
+                }}
+                autoPlay
+                playsInline
+                className="w-full h-full object-cover rounded-xl bg-black border border-gray-800"
+              />
+              {/* PARTICIPANT LABEL (DYNAMIC) */}
+              <div className="absolute bottom-4 left-4 bg-black/60 backdrop-blur px-3 py-1 rounded-lg text-xs text-white font-medium">
+                {displayName}
+              </div>
+              <button
+                onClick={() => toggleVideoFullscreen(remoteVideoRefs.current[peerId])}
+                className="absolute bottom-4 right-4 bg-black/60 hover:bg-black/80 text-white rounded-lg px-2 py-1 text-sm opacity-0 group-hover:opacity-100 transition-all duration-200"
+                title="Fullscreen"
+              >
+                ⛶
+              </button>
+            </div>
+          );
+        })}
       </div>
-      <div className="flex justify-center space-x-4 mt-4">
+
+      {/* CONTROLS */}
+      <div className="flex flex-wrap justify-center gap-3 p-3 border-t border-gray-700 bg-gray-800/50 rounded-2xl">
         {!callActive ? (
-          <button onClick={startCall} className="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700 transition">
+          <button onClick={startCall} className="bg-green-600 hover:bg-green-700 px-5 py-2 rounded-xl transition font-medium">
             Start Call
           </button>
         ) : (
           <>
-            <button onClick={toggleVideo} className={`px-4 py-2 rounded-lg transition ${videoEnabled ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'} text-white`}>
-              {videoEnabled ? '📹 Disable Video' : '📷 Enable Video'}
+            <button onClick={toggleVideo} className={`px-4 py-2 rounded-xl transition font-medium ${videoEnabled ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'}`}>
+              {videoEnabled ? '📹 Disable' : '📷 Enable'}
             </button>
-            <button onClick={toggleAudio} className={`px-4 py-2 rounded-lg transition ${audioEnabled ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'} text-white`}>
+            <button onClick={toggleAudio} className={`px-4 py-2 rounded-xl transition font-medium ${audioEnabled ? 'bg-blue-600 hover:bg-blue-700' : 'bg-red-600 hover:bg-red-700'}`}>
               {audioEnabled ? '🎤 Mute' : '🔇 Unmute'}
             </button>
-            <button
-              onClick={screenSharing ? stopScreenShare : startScreenShare}
-              className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 transition"
-            >
-              {screenSharing ? '🖥️ Stop Sharing' : '🖥️ Share Screen'}
+            <button onClick={screenSharing ? stopScreenShare : startScreenShare} className="bg-purple-600 hover:bg-purple-700 px-4 py-2 rounded-xl transition font-medium">
+              {screenSharing ? '🖥️ Stop Share' : '🖥️ Share Screen'}
             </button>
-            <button onClick={endCall} className="bg-red-600 text-white px-6 py-2 rounded-lg hover:bg-red-700 transition">
+            <button onClick={endCall} className="bg-red-600 hover:bg-red-700 px-5 py-2 rounded-xl transition font-medium">
               End Call
             </button>
           </>

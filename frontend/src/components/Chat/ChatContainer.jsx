@@ -12,87 +12,31 @@ const ChatContainer = ({ roomId, userId, username, isConnected }) => {
 
   useEffect(() => {
     if (!socket) return;
-
-    // Listen for new messages - ONLY from socket, don't add locally
-    const handleNewMessage = (message) => {
-      console.log('New message received from socket:', message);
-      setMessages(prev => {
-        // Check if message already exists to prevent duplicates
-        const exists = prev.some(m => m.id === message.id);
-        if (!exists) {
-          return [...prev, message];
-        }
-        return prev;
-      });
-    };
-
-    // Listen for typing indicators
-    const handleUserTyping = ({ userId: typingUserId, username: typingUsername, isTyping }) => {
-      if (isTyping) {
-        setTypingUsers(prev => {
-          if (!prev.find(u => u.userId === typingUserId)) {
-            return [...prev, { userId: typingUserId, username: typingUsername }];
-          }
-          return prev;
-        });
-      } else {
-        setTypingUsers(prev => prev.filter(u => u.userId !== typingUserId));
-      }
-    };
-
-    socket.on('new-message', handleNewMessage);
-    socket.on('user-typing', handleUserTyping);
-
-    return () => {
-      socket.off('new-message', handleNewMessage);
-      socket.off('user-typing', handleUserTyping);
-    };
+    socket.on('new-message', (msg) => setMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]));
+    socket.on('user-typing', ({ userId: tid, username: tun, isTyping }) => {
+      setTypingUsers(prev => isTyping ? [...prev.filter(u => u.userId !== tid), { userId: tid, username: tun }] : prev.filter(u => u.userId !== tid));
+    });
+    return () => { socket.off('new-message'); socket.off('user-typing'); };
   }, [socket]);
 
-  // Auto scroll to bottom
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 
-  const handleSendMessage = (message) => {
-    if (message.trim() && socket && isConnected) {
-      // Send message through socket - don't add locally
-      socket.sendMessage(roomId, message, userId, username);
-    } else {
-      console.log('Cannot send message - connected:', isConnected);
-    }
+  const sendMessage = (text) => {
+    if (!text.trim() || !socket || !isConnected) return;
+    socket.sendMessage(roomId, text, userId, username);
   };
-
-  const handleTyping = (isTyping) => {
-    if (socket && isConnected) {
-      if (isTyping) {
-        socket.startTyping(roomId, userId, username);
-      } else {
-        socket.stopTyping(roomId, userId);
-      }
-    }
-  };
+  const startTyping = () => socket.startTyping(roomId, userId, username);
+  const stopTyping = () => socket.stopTyping(roomId, userId);
 
   return (
-    <div className="flex flex-col h-full bg-white rounded-lg shadow-lg">
-      <div className="bg-blue-600 text-white p-4 rounded-t-lg">
-        <h3 className="text-lg font-semibold">💬 Chat Room</h3>
-        <p className="text-sm opacity-90">Room ID: {roomId}</p>
-        <p className="text-xs opacity-75">
-          {isConnected ? '🟢 Connected' : '🔴 Disconnected'}
-        </p>
+    <div className="flex flex-col h-full">
+      <div className="bg-gradient-to-r from-cyan-500 to-purple-500 p-4 rounded-t-2xl">
+        <h3 className="text-lg font-semibold">💬 Live Chat</h3>
+        <p className="text-sm opacity-90">Room {roomId}</p>
       </div>
-      
       <MessageList messages={messages} currentUserId={userId} />
-      
       {typingUsers.length > 0 && <TypingIndicator typingUsers={typingUsers} />}
-      
-      <MessageInput 
-        onSendMessage={handleSendMessage}
-        onTyping={handleTyping}
-        isConnected={isConnected}
-      />
-      
+      <MessageInput onSend={sendMessage} onTypingStart={startTyping} onTypingStop={stopTyping} isConnected={isConnected} />
       <div ref={messagesEndRef} />
     </div>
   );

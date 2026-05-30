@@ -1,52 +1,25 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 
-const MessageInput = ({ onSendMessage, onTyping, isConnected }) => {
-  const [message, setMessage] = useState('');
-  const typingTimeoutRef = useRef(null);
-
-  const handleSubmit = (e) => {
+const MessageInput = ({ onSend, onTypingStart, onTypingStop, isConnected }) => {
+  const [msg, setMsg] = useState('');
+  let timeout;
+  const handleTyping = () => {
+    onTypingStart();
+    clearTimeout(timeout);
+    timeout = setTimeout(() => onTypingStop(), 1000);
+  };
+  const submit = (e) => {
     e.preventDefault();
-    if (message.trim() && isConnected) {
-      onSendMessage(message);
-      setMessage('');
-      onTyping(false);
-    }
+    if (!msg.trim()) return;
+    onSend(msg);
+    setMsg('');
+    onTypingStop();
   };
-
-  const handleChange = (e) => {
-    setMessage(e.target.value);
-    
-    if (isConnected && message.trim()) {
-      onTyping(true);
-      
-      if (typingTimeoutRef.current) {
-        clearTimeout(typingTimeoutRef.current);
-      }
-      
-      typingTimeoutRef.current = setTimeout(() => {
-        onTyping(false);
-      }, 1000);
-    }
-  };
-
   return (
-    <form onSubmit={handleSubmit} className="p-4 bg-white border-t rounded-b-lg">
-      <div className="flex space-x-2">
-        <input
-          type="text"
-          value={message}
-          onChange={handleChange}
-          placeholder={isConnected ? "Type a message..." : "Connecting..."}
-          disabled={!isConnected}
-          className="flex-1 px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
-        />
-        <button
-          type="submit"
-          disabled={!isConnected || !message.trim()}
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          Send
-        </button>
+    <form onSubmit={submit} className="p-4 bg-gray-800/50 border-t border-gray-700 rounded-b-2xl">
+      <div className="flex gap-2">
+        <input type="text" value={msg} onChange={(e) => { setMsg(e.target.value); handleTyping(); }} placeholder={isConnected ? "Type a message..." : "Connecting..."} disabled={!isConnected} className="flex-1 px-4 py-2 bg-gray-700/50 border border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-cyan-400 disabled:opacity-50" />
+        <button type="submit" disabled={!isConnected || !msg.trim()} className="px-5 py-2 btn-primary">Send</button>
       </div>
     </form>
   );

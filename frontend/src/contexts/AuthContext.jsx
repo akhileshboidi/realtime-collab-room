@@ -18,22 +18,21 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, [token]);
 
-const login = async (email, password) => {
-  try {
-    const response = await loginApi({ email, password });
-    const { token, user } = response.data;
-    console.log('User data from login:', user); // Debug log
-    console.log('User ID:', user.id); // Debug log
-    
-    localStorage.setItem('token', token);
-    localStorage.setItem('user', JSON.stringify(user));
-    setToken(token);
-    setUser(user);
-    return { success: true };
-  } catch (error) {
-    return { success: false, error: error.response?.data?.message || 'Login failed' };
-  }
-};
+  const login = async (email, password) => {
+    try {
+      const response = await loginApi({ email, password });
+      const { token, user } = response.data;
+      console.log('User data from login:', user);
+      console.log('User ID:', user.id);
+      localStorage.setItem('token', token);
+      localStorage.setItem('user', JSON.stringify(user));
+      setToken(token);
+      setUser(user);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error.response?.data?.message || 'Login failed' };
+    }
+  };
 
   const register = async (username, email, password) => {
     try {

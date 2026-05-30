@@ -11,33 +11,29 @@ export const SocketProvider = ({ children }) => {
   const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
-    let mounted = true;
-
-    if (isAuthenticated && user && !socketService.socket) {
-      console.log('Connecting socket for user:', user.username);
-      const socket = socketService.connect(localStorage.getItem('token'));
+    if (isAuthenticated && user) {
+      // If socket already exists but disconnected, reconnect
+      if (socketService.socket && !socketService.socket.connected) {
+        socketService.connect(localStorage.getItem('token'));
+      } else if (!socketService.socket) {
+        socketService.connect(localStorage.getItem('token'));
+      }
       
-      socket.on('connect', () => {
-        console.log('Socket connected successfully');
-        if (mounted) setIsConnected(true);
-      });
+      const handleConnect = () => setIsConnected(true);
+      const handleDisconnect = () => setIsConnected(false);
       
-      socket.on('connect_error', (error) => {
-        console.error('Socket connection error:', error);
-        if (mounted) setIsConnected(false);
-      });
+      socketService.on('connect', handleConnect);
+      socketService.on('disconnect', handleDisconnect);
       
-      socket.on('disconnect', (reason) => {
-        console.log('Socket disconnected:', reason);
-        if (mounted) setIsConnected(false);
-      });
+      return () => {
+        socketService.off('connect', handleConnect);
+        socketService.off('disconnect', handleDisconnect);
+        // Do NOT disconnect here – keep socket alive across rooms
+      };
+    } else if (!isAuthenticated && socketService.socket) {
+      // User logged out, disconnect completely
+      socketService.disconnect();
     }
-
-    return () => {
-      mounted = false;
-      // Don't disconnect on unmount - keep connection for the whole session
-      // socketService.disconnect();
-    };
   }, [isAuthenticated, user]);
 
   return (
