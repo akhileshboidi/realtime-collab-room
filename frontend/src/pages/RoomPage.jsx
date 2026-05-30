@@ -8,7 +8,6 @@ import { useSocket } from '../contexts/SocketContext';
 import { getRoomDetails } from '../services/api';
 import Whiteboard from '../components/Whiteboard/Whiteboard';
 import { addRecentRoom } from '../utils/roomStorage';
-
 const RoomPage = () => {
   const { roomId } = useParams();
   const navigate = useNavigate();
@@ -39,21 +38,24 @@ const RoomPage = () => {
 
 
         addRecentRoom(roomId, response.data.room.name);
-        
-        if (isConnected) {
-          socket.joinRoom(roomId, user.id, user.username);
-        }
-
         setLoading(false);
       } catch (error) {
         console.error('Failed to get room details:', error);
-        navigate('/');
+        navigate('/dashboard');
       }
     };
 
     initRoom();
   }, [roomId, user, socket, isConnected, navigate]);
+useEffect(() => {
+  if (!socket || !isConnected || !user) return;
 
+  socket.joinRoom(
+    roomId,
+    user.id,
+    user.username
+  );
+}, [socket, isConnected, roomId, user]);
   useEffect(() => {
     if (!socket || !isConnected) return;
 
@@ -91,9 +93,6 @@ const RoomPage = () => {
     }
   };
   const handleLeaveRoom = () => {
-    // 1. emit leave-room event
-    socket.emit('leave-room', { roomId, userId: user.id, username: user.username });
-    // 3. navigate to dashboard
     navigate('/dashboard');
   };
 

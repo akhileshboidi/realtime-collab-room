@@ -36,6 +36,7 @@ function AppRoutes() {
             </PrivateRoute>
           }
         />
+        <Route path="*" element={<LandingPage />} />
       </Routes>
     </>
   );

@@ -12,7 +12,7 @@ class SocketService {
     }
 
     console.log('Creating new socket connection...');
-    this.socket = io('http://localhost:5000', {
+    this.socket = io(import.meta.env.VITE_API_URL, {
       auth: { token },
       transports: ['websocket', 'polling'],
       reconnection: true,
